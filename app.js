@@ -1,5 +1,5 @@
 // === Configuration & Constants ===
-const APP_VERSION = "v1.4.6";
+const APP_VERSION = "v1.4.7";
 const NUS_SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 const NUS_CHAR_TX_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 const NUS_CHAR_RX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
@@ -17,15 +17,64 @@ const MAX_FILE_NAME_BYTES = 47;
 const MAX_FILE_PATH_BYTES = 63;
 const MAX_FOLDER_PATH_BYTES = 55;
 
-// Direct high-accuracy figurine artwork mapping for special / complex titles
+// Direct high-accuracy figurine artwork mapping for special / unreleased-in-API / disambiguated titles
 const DIRECT_AMIIBO_ARTWORK = {
-    "link link awakening": "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01000000-03990902.png",
-    "link awakening": "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01000000-03990902.png",
-    "zelda loftwing amiibo": "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01010000-03a80902.png",
-    "zelda loftwing": "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01010000-03a80902.png",
-    "wolf link": "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01030000-024f0902.png",
-    "mod max level wolf link": "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01030000-024f0902.png"
+    "link link awakening": {
+        image: "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01000000-03990902.png",
+        character: "Link",
+        amiiboSeries: "Legend Of Zelda"
+    },
+    "link awakening": {
+        image: "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01000000-03990902.png",
+        character: "Link",
+        amiiboSeries: "Legend Of Zelda"
+    },
+    "zelda loftwing amiibo": {
+        image: "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01010300-04140902.png",
+        character: "Zelda",
+        amiiboSeries: "Legend Of Zelda"
+    },
+    "zelda loftwing": {
+        image: "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01010300-04140902.png",
+        character: "Zelda",
+        amiiboSeries: "Legend Of Zelda"
+    },
+    "zelda and loftwing": {
+        image: "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01010300-04140902.png",
+        character: "Zelda",
+        amiiboSeries: "Legend Of Zelda"
+    },
+    "wolf link": {
+        image: "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01030000-024f0902.png",
+        character: "Midna & Wolf Link",
+        amiiboSeries: "Legend Of Zelda"
+    },
+    "mod max level wolf link": {
+        image: "https://raw.githubusercontent.com/8bitDream/AmiiboAPI/master/images/icon_01030000-024f0902.png",
+        character: "Midna & Wolf Link",
+        amiiboSeries: "Legend Of Zelda"
+    },
+    "young zelda": {
+        image: "images/amiibos/icon_01010000-04ff0902.png",
+        character: "Zelda",
+        amiiboSeries: "Legend Of Zelda"
+    }
 };
+
+function getDirectAmiiboArtwork(normCleanName, category = "", subPath = "") {
+    const ctx = `${category} ${subPath}`.toLowerCase();
+    // Disambiguate Ocarina of Time Young Link vs Super Smash Bros. Young Link
+    if (normCleanName === "young link" && !ctx.includes("smash")) {
+        if (ctx.includes("zelda") || ctx.includes("ocarina") || ctx.includes("oot")) {
+            return {
+                image: "images/amiibos/icon_01000000-04fd0902.png",
+                character: "Link",
+                amiiboSeries: "Legend Of Zelda"
+            };
+        }
+    }
+    return DIRECT_AMIIBO_ARTWORK[normCleanName] || null;
+}
 
 // Embedded binary fallback for known Archive.org on-the-fly zip extraction issues
 const FALLBACK_BINS = {
@@ -2923,7 +2972,7 @@ document.getElementById("btn-report-close")?.addEventListener("click", () => {
 async function initOnlineCatalogue() {
     try {
         let loaded = false;
-        const cachedDb = localStorage.getItem("cached_amiibo_db_v3");
+        const cachedDb = localStorage.getItem("cached_amiibo_db_v4");
         if (cachedDb) {
             try {
                 const parsedCache = JSON.parse(cachedDb);
@@ -3010,6 +3059,7 @@ async function syncCatalogueFromArchive() {
     
     try {
         const categories = {};
+        const sidecarImages = {};
         const res = await fetch("https://archive.org/download/nintendo-amiibo-nfc-vault/Amiibo%20Bin.zip/");
         if (!res.ok) throw new Error("No se pudo conectar con el listado de Archive.org.");
         const html = await res.text();
@@ -3021,7 +3071,10 @@ async function syncCatalogueFromArchive() {
         while ((m = re.exec(html)) !== null) {
             const href = m[1];
             if (!href) continue;
-            if (!href.toLowerCase().includes(".bin") && !href.toLowerCase().includes(".nfc")) continue;
+            const lowerHref = href.toLowerCase();
+            const isBin = lowerHref.endsWith(".bin") || lowerHref.endsWith(".nfc");
+            const isImg = lowerHref.endsWith(".png") || lowerHref.endsWith(".webp") || lowerHref.endsWith(".jpg") || lowerHref.endsWith(".jpeg");
+            if (!isBin && !isImg) continue;
             
             let decoded = decodeURIComponent(href);
             const zipPrefix = "Amiibo Bin.zip/";
@@ -3032,13 +3085,23 @@ async function syncCatalogueFromArchive() {
                 relPath = relPath.substring("Amiibo Bin/".length);
             }
             
-            const ext = relPath.toLowerCase().endsWith(".nfc") ? "nfc" : "bin";
             const parts = relPath.split("/").filter(Boolean);
             const filename = parts[parts.length - 1];
+            if (!filename || filename.startsWith("._") || filename.startsWith(".")) continue;
             
-            // Skip hidden files
-            if (filename.startsWith("._") || filename.startsWith(".")) continue;
+            const downloadUrl = href.startsWith("//") 
+                ? "https:" + href 
+                : (href.startsWith("http") ? href : "https://archive.org" + href);
+                
+            if (isImg) {
+                const baseRelKey = relPath.substring(0, relPath.lastIndexOf('.')).toLowerCase();
+                sidecarImages[baseRelKey] = downloadUrl;
+                const bareNameKey = filename.substring(0, filename.lastIndexOf('.')).toLowerCase();
+                if (!sidecarImages[bareNameKey]) sidecarImages[bareNameKey] = downloadUrl;
+                continue;
+            }
             
+            const ext = relPath.toLowerCase().endsWith(".nfc") ? "nfc" : "bin";
             let categoryName = "Otros";
             let subPath = "";
             
@@ -3057,11 +3120,6 @@ async function syncCatalogueFromArchive() {
             
             const name = filename.substring(0, filename.lastIndexOf('.'));
             
-            // Raw encoded URL for fetch
-            const downloadUrl = href.startsWith("//") 
-                ? "https:" + href 
-                : (href.startsWith("http") ? href : "https://archive.org" + href);
-            
             categories[categoryName].push({
                 name: name,
                 path: downloadUrl,
@@ -3076,12 +3134,26 @@ async function syncCatalogueFromArchive() {
             throw new Error("No se encontraron Amiibos válidos (.bin o .nfc) dentro del ZIP en Archive.org.");
         }
         
+        // Pair any custom side-by-side images included inside Amiibo Bin.zip
         for (const cat of Object.keys(categories)) {
+            categories[cat].forEach(item => {
+                const relNoExt = item.rawRelativePath.substring(0, item.rawRelativePath.lastIndexOf('.')).toLowerCase();
+                const imgInsideFolder = `images/${relNoExt}`;
+                const bareKey = item.name.toLowerCase();
+                if (sidecarImages[relNoExt]) {
+                    item.customImage = sidecarImages[relNoExt];
+                } else if (sidecarImages[imgInsideFolder]) {
+                    item.customImage = sidecarImages[imgInsideFolder];
+                } else if (sidecarImages[bareKey]) {
+                    item.customImage = sidecarImages[bareKey];
+                }
+            });
             categories[cat].sort((a, b) => a.name.localeCompare(b.name));
         }
         
         state.categories = categories;
-        localStorage.setItem("cached_amiibo_db_v3", JSON.stringify(categories));
+        localStorage.setItem("cached_amiibo_db_v4", JSON.stringify(categories));
+        localStorage.removeItem("cached_amiibo_db_v3");
         
         populateCategoryDropdown();
         renderOnlineCatalogue();
@@ -3114,13 +3186,34 @@ function cleanAmiiboNameForSearch(name) {
     return clean;
 }
 
-function findAmiiboInList(name, category) {
+function expandAmiiboSearchAliases(str) {
+    if (!str) return "";
+    return str
+        .replace(/\btotk\b/gi, "tears of the kingdom")
+        .replace(/\bbotw\b/gi, "breath of the wild")
+        .replace(/\bbwd\b/gi, "bandana waddle dee")
+        .replace(/\bschadow\b/gi, "shadow");
+}
+
+function findAmiiboInList(name, category, subPath = "") {
     if (!state.amiiboApiList) return null;
     
-    const cleanedName = cleanAmiiboNameForSearch(name);
+    const hasDreadTag = /\[dread\]/i.test(name) || /metroid dread/i.test(subPath);
+    const cleanedName = expandAmiiboSearchAliases(cleanAmiiboNameForSearch(name));
     const normSearch = normalizeString(cleanedName);
-    const normCategory = normalizeString(category);
+    const normSub = normalizeString(expandAmiiboSearchAliases(subPath));
+    
+    let normCategory = normalizeString(category.replace(/\bAmiibo\b/gi, ""));
+    if (normCategory === "super mario") normCategory = "super mario bro";
+    if (normCategory === "the legend of zelda" || normCategory === "zelda") normCategory = "legend of zelda";
+    
     const searchTokens = Array.from(new Set(normSearch.split(' ').filter(Boolean)));
+    if (hasDreadTag && !searchTokens.includes("dread")) {
+        searchTokens.push("dread");
+    }
+    if (/metroid prime 4/i.test(subPath) && normSearch === "samu") {
+        searchTokens.push("prime", "4");
+    }
     
     let bestMatch = null;
     let highestScore = 0;
@@ -3150,12 +3243,17 @@ function findAmiiboInList(name, category) {
             score += 200;
         }
         
-        // 3. Category/Series match
-        if (normCategory === normSeries || normCategory === normGame) {
-            score += 300;
-        } else if (normCategory.includes(normSeries) || normSeries.includes(normCategory) ||
-                   normCategory.includes(normGame) || normGame.includes(normCategory)) {
+        // 3. Category/Series match (prefer exact amiiboSeries over Super Smash Bros. fallback)
+        if (normCategory && normCategory === normSeries) {
+            score += 450;
+        } else if (normCategory && normCategory === normGame) {
+            score += 250;
+        } else if (normCategory && (normCategory.includes(normSeries) || normSeries.includes(normCategory) ||
+                   normCategory.includes(normGame) || normGame.includes(normCategory))) {
             score += 150;
+        }
+        if (normSub && (normSeries.includes(normSub) || normSub.includes(normSeries) || normApi.includes(normSub))) {
+            score += 350;
         }
         
         // 4. Token overlap ratio with distinctive keywords
@@ -3172,11 +3270,11 @@ function findAmiiboInList(name, category) {
             }
         }
         
-        // 5. Specificity bonus: If search has distinctive subseries term (e.g. awakening, archer, rider, mask)
-        const distinctiveKeywords = ['awakening', 'archer', 'rider', 'majora', 'ocarina', 'twilight', 'skyward', 'wind', 'sanrio', 'totk', 'botw', 'festival', 'welcome'];
+        // 5. Specificity bonus: If search has distinctive subseries term
+        const distinctiveKeywords = ['awakening', 'archer', 'rider', 'majora', 'ocarina', 'twilight', 'skyward', 'wind', 'sanrio', 'tear', 'kingdom', 'breath', 'wild', 'festival', 'welcome', 'dread', 'raider', 'tank', 'winged', 'warp', 'shadow'];
         searchTokens.forEach(t => {
             if (distinctiveKeywords.includes(t)) {
-                if (apiTokens.includes(t)) {
+                if (apiTokens.includes(t) || normSeries.includes(t)) {
                     score += 800;
                 } else {
                     score -= 400; // Penalize generic matches like base Smash Link
@@ -3193,17 +3291,25 @@ function findAmiiboInList(name, category) {
     return highestScore >= 150 ? bestMatch : null;
 }
 
-async function fetchAmiiboImageAndDetails(name, category, cardElement) {
-    const cacheKey = `${category}_${name}`;
+async function fetchAmiiboImageAndDetails(name, category, cardElement, subPath = "", customImage = "") {
+    const cacheKey = `${category}_${subPath}_${name}`;
     
-    // 0. Direct verified high-accuracy artwork override
-    const normCleanName = normalizeString(cleanAmiiboNameForSearch(name));
-    if (DIRECT_AMIIBO_ARTWORK[normCleanName]) {
+    // 0a. Custom image bundled directly inside Internet Archive ZIP
+    if (customImage) {
         state.imagesCache[cacheKey] = {
-            image: DIRECT_AMIIBO_ARTWORK[normCleanName],
-            character: "Link",
-            amiiboSeries: "Legend Of Zelda"
+            image: customImage,
+            character: name,
+            amiiboSeries: CATEGORY_MAPPINGS[category] || category.replace(/ Amiibo$/i, '')
         };
+        applyImageToCard(cardElement, state.imagesCache[cacheKey]);
+        return;
+    }
+    
+    // 0b. Direct verified high-accuracy artwork override (e.g. Ocarina of Time Young Link & Young Zelda)
+    const normCleanName = normalizeString(cleanAmiiboNameForSearch(name));
+    const directArt = getDirectAmiiboArtwork(normCleanName, category, subPath);
+    if (directArt) {
+        state.imagesCache[cacheKey] = directArt;
         applyImageToCard(cardElement, state.imagesCache[cacheKey]);
         return;
     }
@@ -3214,7 +3320,7 @@ async function fetchAmiiboImageAndDetails(name, category, cardElement) {
     }
     
     // 1. Try to find in loaded memory list
-    const match = findAmiiboInList(name, category);
+    const match = findAmiiboInList(name, category, subPath);
     if (match) {
         state.imagesCache[cacheKey] = {
             image: match.image,
@@ -3233,7 +3339,7 @@ async function fetchAmiiboImageAndDetails(name, category, cardElement) {
         
         const json = await res.json();
         if (json.amiibo && json.amiibo.length > 0) {
-            const matchInRes = findAmiiboInList(name, category) || json.amiibo[0];
+            const matchInRes = findAmiiboInList(name, category, subPath) || json.amiibo[0];
             let item = matchInRes;
             
             state.imagesCache[cacheKey] = {
@@ -3264,7 +3370,12 @@ function applyImageToCard(cardElement, info) {
     if (info.amiiboSeries) {
         const seriesEl = cardElement.querySelector(".amiibo-card-series");
         if (seriesEl) {
-            seriesEl.textContent = info.amiiboSeries;
+            const subLabel = cardElement.dataset?.subLabel;
+            if (subLabel && !info.amiiboSeries.toLowerCase().includes(subLabel.toLowerCase())) {
+                seriesEl.textContent = `${info.amiiboSeries} • ${subLabel}`;
+            } else {
+                seriesEl.textContent = info.amiiboSeries;
+            }
         }
     }
 }
@@ -3308,8 +3419,8 @@ function renderOnlineCatalogue() {
             if (statusVal === "not_installed" && isInstalled) return;
             if (statusVal === "installed" && !isInstalled) return;
             
-            // Deduplicate based on category and clean name
-            const uniqueKey = `${cat}_${amiibo.name.toLowerCase().trim()}`;
+            // Deduplicate based on category, subPath and clean name
+            const uniqueKey = `${cat}_${amiibo.subPath || ''}_${amiibo.name.toLowerCase().trim()}`;
             if (rendered.has(uniqueKey)) return;
             rendered.add(uniqueKey);
             
@@ -3378,6 +3489,7 @@ function renderOnlineCatalogue() {
             let displaySeries = CATEGORY_MAPPINGS[cat] || cat.replace(/ Amiibo$/i, '');
             if (amiibo.subPath) {
                 const cleanSub = amiibo.subPath.replace(/^Amiibo Cards\/!?/i, '').replace(/^!?/, '');
+                card.dataset.subLabel = cleanSub;
                 displaySeries = `${displaySeries} • ${cleanSub}`;
             }
             seriesEl.textContent = displaySeries;
@@ -3420,7 +3532,7 @@ function renderOnlineCatalogue() {
             el.amiiboGrid.appendChild(card);
             
             // Lazy load images
-            fetchAmiiboImageAndDetails(amiibo.name, cat, card);
+            fetchAmiiboImageAndDetails(amiibo.name, cat, card, amiibo.subPath || "", amiibo.customImage || "");
         });
     });
     
@@ -4205,7 +4317,7 @@ el.btnCatSelectAll.addEventListener("click", () => {
             if (statusVal === "not_installed" && isInstalled) return;
             if (statusVal === "installed" && !isInstalled) return;
             
-            const uniqueKey = `${cat}_${amiibo.name.toLowerCase().trim()}`;
+            const uniqueKey = `${cat}_${amiibo.subPath || ''}_${amiibo.name.toLowerCase().trim()}`;
             if (rendered.has(uniqueKey)) return;
             rendered.add(uniqueKey);
             

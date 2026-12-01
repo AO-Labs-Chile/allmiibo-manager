@@ -1,5 +1,5 @@
 // === Configuration & Constants ===
-const APP_VERSION = "v1.4.7";
+const APP_VERSION = "v1.4.8";
 const NUS_SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 const NUS_CHAR_TX_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 const NUS_CHAR_RX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
@@ -2972,7 +2972,7 @@ document.getElementById("btn-report-close")?.addEventListener("click", () => {
 async function initOnlineCatalogue() {
     try {
         let loaded = false;
-        const cachedDb = localStorage.getItem("cached_amiibo_db_v4");
+        const cachedDb = localStorage.getItem("cached_amiibo_db_v5");
         if (cachedDb) {
             try {
                 const parsedCache = JSON.parse(cachedDb);
@@ -3096,8 +3096,6 @@ async function syncCatalogueFromArchive() {
             if (isImg) {
                 const baseRelKey = relPath.substring(0, relPath.lastIndexOf('.')).toLowerCase();
                 sidecarImages[baseRelKey] = downloadUrl;
-                const bareNameKey = filename.substring(0, filename.lastIndexOf('.')).toLowerCase();
-                if (!sidecarImages[bareNameKey]) sidecarImages[bareNameKey] = downloadUrl;
                 continue;
             }
             
@@ -3134,25 +3132,20 @@ async function syncCatalogueFromArchive() {
             throw new Error("No se encontraron Amiibos válidos (.bin o .nfc) dentro del ZIP en Archive.org.");
         }
         
-        // Pair any custom side-by-side images included inside Amiibo Bin.zip
+        // Pair any custom side-by-side images placed directly next to .bin files inside Amiibo Bin.zip
         for (const cat of Object.keys(categories)) {
             categories[cat].forEach(item => {
                 const relNoExt = item.rawRelativePath.substring(0, item.rawRelativePath.lastIndexOf('.')).toLowerCase();
-                const imgInsideFolder = `images/${relNoExt}`;
-                const bareKey = item.name.toLowerCase();
                 if (sidecarImages[relNoExt]) {
                     item.customImage = sidecarImages[relNoExt];
-                } else if (sidecarImages[imgInsideFolder]) {
-                    item.customImage = sidecarImages[imgInsideFolder];
-                } else if (sidecarImages[bareKey]) {
-                    item.customImage = sidecarImages[bareKey];
                 }
             });
             categories[cat].sort((a, b) => a.name.localeCompare(b.name));
         }
         
         state.categories = categories;
-        localStorage.setItem("cached_amiibo_db_v4", JSON.stringify(categories));
+        localStorage.setItem("cached_amiibo_db_v5", JSON.stringify(categories));
+        localStorage.removeItem("cached_amiibo_db_v4");
         localStorage.removeItem("cached_amiibo_db_v3");
         
         populateCategoryDropdown();
@@ -3294,18 +3287,7 @@ function findAmiiboInList(name, category, subPath = "") {
 async function fetchAmiiboImageAndDetails(name, category, cardElement, subPath = "", customImage = "") {
     const cacheKey = `${category}_${subPath}_${name}`;
     
-    // 0a. Custom image bundled directly inside Internet Archive ZIP
-    if (customImage) {
-        state.imagesCache[cacheKey] = {
-            image: customImage,
-            character: name,
-            amiiboSeries: CATEGORY_MAPPINGS[category] || category.replace(/ Amiibo$/i, '')
-        };
-        applyImageToCard(cardElement, state.imagesCache[cacheKey]);
-        return;
-    }
-    
-    // 0b. Direct verified high-accuracy artwork override (e.g. Ocarina of Time Young Link & Young Zelda)
+    // 0. Direct verified high-accuracy artwork override (e.g. Ocarina of Time Young Link & Young Zelda)
     const normCleanName = normalizeString(cleanAmiiboNameForSearch(name));
     const directArt = getDirectAmiiboArtwork(normCleanName, category, subPath);
     if (directArt) {
@@ -3319,13 +3301,24 @@ async function fetchAmiiboImageAndDetails(name, category, cardElement, subPath =
         return;
     }
     
-    // 1. Try to find in loaded memory list
+    // 1. Try to find in loaded AmiiboAPI memory list
     const match = findAmiiboInList(name, category, subPath);
     if (match) {
         state.imagesCache[cacheKey] = {
             image: match.image,
             character: match.character,
             amiiboSeries: match.amiiboSeries
+        };
+        applyImageToCard(cardElement, state.imagesCache[cacheKey]);
+        return;
+    }
+    
+    // 2. Custom sidecar image placed directly alongside .bin in Internet Archive ZIP (fallback for new unreleased figures)
+    if (customImage) {
+        state.imagesCache[cacheKey] = {
+            image: customImage,
+            character: name,
+            amiiboSeries: CATEGORY_MAPPINGS[category] || category.replace(/ Amiibo$/i, '')
         };
         applyImageToCard(cardElement, state.imagesCache[cacheKey]);
         return;
